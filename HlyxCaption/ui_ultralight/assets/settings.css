@@ -186,10 +186,21 @@ body.ui-ltr #text_alignment .seg-buttons {
     flex-direction: row-reverse;
 }
 body.ui-ltr .slider-info {
-    flex-basis: 182px;
-    justify-content: space-between;
+    /* Reserve a shared label/value column so long English labels cannot
+       push the value over the range input. */
+    flex-basis: 56%;
 }
-body.ui-ltr .slider-value { text-align: right; }
+body.ui-ltr .slider-info .slider-label {
+    flex: 1 1 0;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: break-word;
+}
+body.ui-ltr .slider-info .slider-value {
+    flex: 0 0 56px;
+    min-width: 0;
+    text-align: right;
+}
 body.ui-ltr .footer {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
@@ -1379,7 +1390,7 @@ body.ui-ltr .app.compact .main { grid-template-columns: 140px 1px minmax(0, 1fr)
 .app.compact .slider-value { font-size: 13px; min-width: 56px; }
 .app.compact .slider-row { padding: 8px 0; gap: 8px; }
 .app.compact .slider-info { gap: 8px; }
-body.ui-ltr .app.compact .slider-info { flex-basis: 160px; }
+body.ui-ltr .app.compact .slider-info { flex-basis: 56%; }
 .app.compact .tabs-col { padding: 12px 10px; }
 .app.compact .tab { padding: 10px 10px; font-size: 13px; gap: 8px; }
 .app.compact .footer { gap: 8px; padding: 14px 14px 16px; }

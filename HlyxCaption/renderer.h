@@ -116,6 +116,8 @@ public:
     static void UpdateQueue(float dt);
 
 private:
+    friend int PluginDrawText(const char*, uint32_t, float, float, float, uint32_t);
+    friend class PluginResources;
     static bool HookPresent();
     static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
     static void RenderEntryTexture(CaptionEntry& entry, int maxPixelWidth = 0);

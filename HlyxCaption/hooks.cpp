@@ -22,6 +22,7 @@
 #include <Psapi.h>
 #include "MinHook.h"
 #include "renderer.h"
+#include "plugin_host.h"
 #include "config.h"
 #include "config_parse.h"
 #include "ui_ultralight/UL_Debug.h"
@@ -589,6 +590,9 @@ DWORD WINAPI MainThread(LPVOID lpParam) {
 #endif
 
 
+    // Load explicitly enabled trusted plugins on this worker, never in DllMain.
+    try { PluginHost::Start((HMODULE)lpParam); }
+    catch (...) { UL_LogToFile("[Plugins] startup failed; captions remain available"); }
     if (!Renderer::Initialize()) {
 #ifdef _DEBUG
         std::cout << "[-] Renderer init failed.\n";

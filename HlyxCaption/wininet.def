@@ -1,11 +1,19 @@
 LIBRARY "wininet"
 
 EXPORTS
-  InternetOpenA
-  InternetOpenUrlA
-  InternetCloseHandle
-  InternetCrackUrlA
-  HttpQueryInfoA
-  InternetSetStatusCallback = InternetSetStatusCallbackA
-  InternetSetStatusCallbackA
-  InternetReadFile
+  HttpQueryInfoA @1
+  InternetCloseHandle @2
+  InternetCrackUrlA @3
+  InternetOpenA @4
+  InternetOpenUrlA @5
+  InternetReadFile @6
+  InternetSetStatusCallback = InternetSetStatusCallbackA @7
+  InternetSetStatusCallbackA @8
+  UI_Initialize @9
+  UI_IsInitialized @10
+  UI_IsOpen @11
+  UI_ProcessWin32Message @12
+  UI_Render @13
+  UI_SetOpen @14
+  UI_Shutdown @15
+  HlyxHost_QueryViewport @16

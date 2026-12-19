@@ -219,10 +219,21 @@ body.ui-ltr #text_alignment .seg-buttons {
     flex-direction: row-reverse;
 }
 body.ui-ltr .slider-info {
-    flex-basis: 182px;
-    justify-content: space-between;
+    /* Reserve a shared label/value column so long English labels cannot
+       push the value over the range input. */
+    flex-basis: 56%;
 }
-body.ui-ltr .slider-value { text-align: right; }
+body.ui-ltr .slider-info .slider-label {
+    flex: 1 1 0;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: break-word;
+}
+body.ui-ltr .slider-info .slider-value {
+    flex: 0 0 56px;
+    min-width: 0;
+    text-align: right;
+}
 body.ui-ltr .footer {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
@@ -397,14 +408,14 @@ input, select {
        it in via .open-anim; closePanel() slides it back out. */
     transform: translateX(100%);
     /* Solid bg first, then the orange tint overlay. Two separate properties
-       so the underlying color is guaranteed opaque (otherwise the radial
+)C1"
+    R"C2(       so the underlying color is guaranteed opaque (otherwise the radial
        gradient layer can let the game show through). */
     background-color: var(--app-bg);
     background-image:
         radial-gradient(1200px 400px at 80% -10%, rgba(226, 129, 47, 0.10), transparent 60%);
     box-shadow:
-)C1"
-    R"C2(        -30px 0 90px -30px rgba(0, 0, 0, 0.85),
+        -30px 0 90px -30px rgba(0, 0, 0, 0.85),
         -1px 0 0 var(--border);
     z-index: 1;
 }
@@ -674,15 +685,15 @@ body.ui-ltr .app.closing {
 /* ============== Main (settings column | divider | tabs) ============== */
 
 .main {
-    /* LTR grid order like the reference design: settings column first (LEFT),
+)C2"
+    R"C3(    /* LTR grid order like the reference design: settings column first (LEFT),
        tabs column second (RIGHT). Inner columns stay RTL.
        Tabs are narrower than the settings side. */
     direction: ltr;
     display: grid;
     grid-template-columns: minmax(0, 1fr) 1px 170px;
     min-height: 0;
-)C2"
-    R"C3(    position: relative;
+    position: relative;
     z-index: 3;
 }
 
@@ -974,7 +985,8 @@ input[type="range"]::-moz-range-thumb {
     padding: 6px 0;
 }
 
-.text-input-row:last-child { margin-bottom: 0; }
+)C3"
+    R"C4(.text-input-row:last-child { margin-bottom: 0; }
 
 .text-input-row .slider-label {
     flex: 0 0 auto;
@@ -989,8 +1001,7 @@ input[type="range"]::-moz-range-thumb {
     background: #0f1214;
     border: 1px solid var(--border);
     color: var(--text);
-)C3"
-    R"C4(    font-family: var(--mono);
+    font-family: var(--mono);
     font-size: 12.5px;
     direction: ltr;
     text-align: left;
@@ -1254,7 +1265,8 @@ body.ui-ltr #ui_language .fdrop-item {
 
 .tabs-col::before {
     top: -1px; left: -1px;
-    border-top: 2px solid var(--hazard);
+)C4"
+    R"C5(    border-top: 2px solid var(--hazard);
     border-left: 2px solid var(--hazard);
 }
 
@@ -1267,8 +1279,7 @@ body.ui-ltr #ui_language .fdrop-item {
 .tab {
     width: 100%;
     display: flex;
-)C4"
-    R"C5(    flex-direction: row-reverse;  /* RTL: Arabic label on the RIGHT, icon/dot on the LEFT */
+    flex-direction: row-reverse;  /* RTL: Arabic label on the RIGHT, icon/dot on the LEFT */
     align-items: center;
     justify-content: space-between;
     gap: 6px;
@@ -1416,7 +1427,7 @@ body.ui-ltr .app.compact .main { grid-template-columns: 140px 1px minmax(0, 1fr)
 .app.compact .slider-value { font-size: 13px; min-width: 56px; }
 .app.compact .slider-row { padding: 8px 0; gap: 8px; }
 .app.compact .slider-info { gap: 8px; }
-body.ui-ltr .app.compact .slider-info { flex-basis: 160px; }
+body.ui-ltr .app.compact .slider-info { flex-basis: 56%; }
 .app.compact .tabs-col { padding: 12px 10px; }
 .app.compact .tab { padding: 10px 10px; font-size: 13px; gap: 8px; }
 .app.compact .footer { gap: 8px; padding: 14px 14px 16px; }

@@ -53,6 +53,7 @@ English.
 - In-game HTML settings panel with live preview, save, and reset actions.
 - Arabic and English settings UI.
 - Persistent configuration in `resources/settings.ini`.
+- Optional, explicitly enabled native plugins with a C API for shaped text, prepared resources, and viewport queries. No plugins are enabled or distributed by default.
 
 ## Documentation
 
@@ -158,6 +159,37 @@ Launch the game normally after deployment.
 
 For every setting and its default value, see the
 [configuration reference](docs/wiki/configuration.md).
+
+## Plugins API
+
+The current source includes an optional Windows x64 native plugin API (ABI tag 1),
+using `plugin_api.h` and the `HlyxPlugin_Initialize` entry point.
+Previously released binaries do not necessarily include it; use a build that
+contains the API. No plugins are included or enabled by default.
+
+With the game closed, place a trusted plugin at
+`game/bin/win64/addons/Example/Example.dll` and add it to
+`game/bin/win64/resources/plugins.ini`:
+
+```ini
+[Plugins]
+Example=1
+```
+
+Remove the entry or set it to `0` to disable the plugin. Restart the game after
+installing, enabling, or disabling it, and remove plugin files only while the
+game is closed. Plugins are native code with the game's permissions and are
+not sandboxed; enable only plugins you trust.
+
+For the API contract, see the [public header](HlyxCaption/plugin_api.h) and
+the [plugin guide](docs/wiki/plugins.md).
+
+### UI Modification add-on
+
+The source includes a separately built experimental UI Modification plugin
+for supported HUD messages, tutorial titles and weapon names. Coverage is
+limited. It is not enabled or included in previously released binaries. See the
+[build, installation, configuration and limitations guide](docs/wiki/ui-modification.md).
 
 ## Known limitations
 

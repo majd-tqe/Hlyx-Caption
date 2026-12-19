@@ -14,8 +14,11 @@
 #include "MinHook.h"
 #include "ui_ultralight/UltralightManager.h"
 #include "ui_ultralight/UL_Debug.h"
+#include "plugin_host.h"
+#include "plugin_resources.h"
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #ifdef _DEBUG
 #include <iostream>
 #endif
@@ -107,6 +110,105 @@ static int g_FrameCount = 0;
 static LARGE_INTEGER g_QPCFreq = {};
 static LARGE_INTEGER g_QPCStart = {};
 static double g_LastFrameQPC = 0.0;
+static std::vector<ID3D11ShaderResourceView*> g_PluginFrameViews;
+
+namespace {
+class RendererLockGuard {
+public:
+    explicit RendererLockGuard(CRITICAL_SECTION& section) : m_Section(section) {
+        EnterCriticalSection(&m_Section);
+    }
+    ~RendererLockGuard() { LeaveCriticalSection(&m_Section); }
+    RendererLockGuard(const RendererLockGuard&) = delete;
+    RendererLockGuard& operator=(const RendererLockGuard&) = delete;
+private:
+    CRITICAL_SECTION& m_Section;
+};
+}
+
+extern "C" int HLYX_PLUGIN_CALL HlyxHost_QueryViewport(HlyxViewport* out) {
+    if (!out || out->struct_size != sizeof(*out) ||
+        !Renderer::m_CSInitialized.load(std::memory_order_acquire) ||
+        Renderer::m_ShuttingDown.load(std::memory_order_acquire)) return 0;
+    RendererLockGuard lock(Renderer::m_CS);
+    if (Renderer::m_ShuttingDown.load(std::memory_order_acquire) ||
+        !Renderer::m_ImguiInitialized.load(std::memory_order_acquire) ||
+        !Renderer::m_Device || FAILED(Renderer::m_Device->GetDeviceRemovedReason()) ||
+        !Renderer::m_BackBufferRTV || !Renderer::m_Window ||
+        IsIconic(Renderer::m_Window) || !ImGui::GetCurrentContext()) return 0;
+    ID3D11Resource* resource = nullptr;
+    Renderer::m_BackBufferRTV->GetResource(&resource);
+    if (!resource) return 0;
+    ID3D11Texture2D* texture = nullptr;
+    HRESULT hr = resource->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&texture));
+    resource->Release();
+    if (FAILED(hr) || !texture) return 0;
+    D3D11_TEXTURE2D_DESC desc{};
+    texture->GetDesc(&desc);
+    texture->Release();
+    RECT client{};
+    if (!GetClientRect(Renderer::m_Window, &client) ||
+        client.right - client.left != (LONG)desc.Width ||
+        client.bottom - client.top != (LONG)desc.Height) return 0;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (desc.Width < 320 || desc.Height < 200 || desc.Width > 16384 || desc.Height > 16384 ||
+        io.DisplaySize.x != float(desc.Width) || io.DisplaySize.y != float(desc.Height) ||
+        io.DisplayFramebufferScale.x != 1.0f || io.DisplayFramebufferScale.y != 1.0f) return 0;
+    out->abi_version = HLYX_PLUGIN_ABI;
+    out->width = desc.Width;
+    out->height = desc.Height;
+    return 1;
+}
+
+int PluginDrawText(const char* text, uint32_t length, float x, float y,
+                   float size, uint32_t rgba) {
+    if (!text || !length || length > 512 || !std::isfinite(x) || !std::isfinite(y) ||
+        !std::isfinite(size) || size < 8.0f || size > 128.0f ||
+        g_PluginFrameViews.size() >= 16 || !Renderer::m_Device ||
+        !Renderer::m_Shaper || !Renderer::m_Shaper->IsInitialized() ||
+        memchr(text, '\0', length) || memchr(text, '\n', length) ||
+        memchr(text, '\r', length) ||
+        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, (int)length, nullptr, 0))
+        return 0;
+    ShapedTextResult shaped = Renderer::m_Shaper->ShapePluginLine({{std::string(text, length)}}, size);
+    if (!shaped.completeCoverage || shaped.glyphs.empty() ||
+        shaped.totalWidth <= 0 || shaped.totalHeight <= 0 ||
+        shaped.totalWidth > 2048 || shaped.totalHeight > 512) return 0;
+    const int width = shaped.totalWidth, height = shaped.totalHeight;
+    std::vector<unsigned char> pixels((size_t)width * height * 4, 0);
+    for (const auto& glyph : shaped.glyphs) {
+        if (glyph.bitmap.empty()) continue;
+        for (int gy = 0; gy < glyph.h; ++gy) {
+            for (int gx = 0; gx < glyph.w; ++gx) {
+                const int px = glyph.x + gx, py = glyph.y + gy;
+                if (px < 0 || px >= width || py < 0 || py >= height) continue;
+                const size_t dst = ((size_t)py * width + px) * 4;
+                const unsigned char alpha = glyph.bitmap[(size_t)gy * glyph.w + gx];
+                pixels[dst] = pixels[dst + 1] = pixels[dst + 2] = 255;
+                pixels[dst + 3] = (std::max)(pixels[dst + 3], alpha);
+            }
+        }
+    }
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = width; desc.Height = height; desc.MipLevels = 1; desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    desc.SampleDesc.Count = 1; desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA data{};
+    data.pSysMem = pixels.data(); data.SysMemPitch = width * 4;
+    ID3D11Texture2D* texture = nullptr;
+    if (FAILED(Renderer::m_Device->CreateTexture2D(&desc, &data, &texture))) return 0;
+    ID3D11ShaderResourceView* view = nullptr;
+    HRESULT hr = Renderer::m_Device->CreateShaderResourceView(texture, nullptr, &view);
+    texture->Release();
+    if (FAILED(hr)) return 0;
+    try { g_PluginFrameViews.push_back(view); }
+    catch (...) { view->Release(); throw; }
+    ImGui::GetForegroundDrawList()->AddImage((ImTextureID)view, ImVec2(x, y),
+        ImVec2(x + width, y + height), ImVec2(0, 0), ImVec2(1, 1),
+        IM_COL32((rgba >> 24) & 255, (rgba >> 16) & 255, (rgba >> 8) & 255, rgba & 255));
+    return 1;
+}
 
 double GetTimeQPC() {
     LARGE_INTEGER now;
@@ -161,17 +263,15 @@ float GetScaledFontSize(float baseSize) {
 }
 
 void Renderer::EnsureSynchronization() {
-    m_ShuttingDown.store(false, std::memory_order_release);
-    bool expected = false;
-    if (m_CSInitialized.compare_exchange_strong(expected, true,
-                                                std::memory_order_acq_rel)) {
+    static std::once_flag synchronizationOnce;
+    std::call_once(synchronizationOnce, [] {
         InitializeCriticalSection(&m_CS);
-    }
-    if (g_QPCFreq.QuadPart <= 0) {
+        m_CSInitialized.store(true, std::memory_order_release);
         QueryPerformanceFrequency(&g_QPCFreq);
         QueryPerformanceCounter(&g_QPCStart);
         g_LastFrameQPC = GetTimeQPC();
-    }
+    });
+    m_ShuttingDown.store(false, std::memory_order_release);
 }
 
 void CaptionEntry::ReleaseTexture() {
@@ -403,7 +503,7 @@ static void DrawRealCursor() {
     }
 }
 
-HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT Flags) {
+static void RenderOverlay(IDXGISwapChain* pSwapChain) {
     g_FrameCount++;
 
     if (!Renderer::m_ImguiInitialized) {
@@ -429,7 +529,6 @@ HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
         double now = GetTimeQPC();
         float dt = (float)(now - g_LastFrameQPC);
         g_LastFrameQPC = now;
-        EnterCriticalSection(&Renderer::m_CS);
         Renderer::UpdateQueue(dt);
         // Cache display size (ImGui IO is render-thread only, but we are on render thread)
         float cachedW = 0, cachedH = 0;
@@ -446,15 +545,13 @@ HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
                 }
             }
         }
-        LeaveCriticalSection(&Renderer::m_CS);
-
         // --- Single ImGui frame for the desktop backbuffer ---
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
 
-        EnterCriticalSection(&Renderer::m_CS);
         Renderer::DrawCaptions();
+        PluginHost::Frame(cachedW, cachedH, dt);
 
         // Cache display size for the game-thread WndProc (software-mouse math
         // must not touch ImGui from the message thread).
@@ -506,8 +603,6 @@ HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
         g_DisplayWidth.store(cachedW, std::memory_order_release);
         g_DisplayHeight.store(cachedH, std::memory_order_release);
 
-        LeaveCriticalSection(&Renderer::m_CS);
-
         // Continuously release mouse capture while settings window is open
         if (Renderer::m_SettingsOpen) {
             HWND foreground = GetForegroundWindow();
@@ -521,14 +616,14 @@ HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
         ImDrawData* drawData = ImGui::GetDrawData();
 
         // Render the caption draw data over the game's backbuffer.
-        EnterCriticalSection(&Renderer::m_CS);
         if (drawData) {
             ID3D11RenderTargetView* rtvs2[1] = { Renderer::m_BackBufferRTV };
             Renderer::m_Context->OMSetRenderTargets(1, rtvs2, nullptr);
             ImGui_ImplDX11_RenderDrawData(drawData);
         }
-        LeaveCriticalSection(&Renderer::m_CS);
-
+        for (auto* view : g_PluginFrameViews) view->Release();
+        g_PluginFrameViews.clear();
+        PluginResources::EndFrame();
         // Rebind the backbuffer RTV before drawing the HTML settings panel.
         if (Renderer::m_BackBufferRTV) {
             ID3D11RenderTargetView* rtvs[1] = { Renderer::m_BackBufferRTV };
@@ -554,27 +649,40 @@ HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
     }
 #endif
 
+}
+
+HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT Flags) {
+    if (Renderer::m_CSInitialized.load(std::memory_order_acquire) &&
+        !Renderer::m_ShuttingDown.load(std::memory_order_acquire)) {
+        RendererLockGuard lock(Renderer::m_CS);
+        if (!Renderer::m_ShuttingDown.load(std::memory_order_acquire))
+            RenderOverlay(pSwapChain);
+    }
     return oPresent(pSwapChain, SyncInterval, Flags);
 }
 
 HRESULT __stdcall hkResize(IDXGISwapChain* pSwapChain, UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT NewFormat, UINT SwapChainFlags) {
-    if (Renderer::m_ImguiInitialized && g_SwapChain == pSwapChain) {
-        EnterCriticalSection(&Renderer::m_CS);
-        if (Renderer::m_BackBufferRTV) {
-            Renderer::m_BackBufferRTV->Release();
-            Renderer::m_BackBufferRTV = nullptr;
+    if (Renderer::m_CSInitialized.load(std::memory_order_acquire) &&
+        !Renderer::m_ShuttingDown.load(std::memory_order_acquire)) {
+        RendererLockGuard lock(Renderer::m_CS);
+        if (!Renderer::m_ShuttingDown.load(std::memory_order_acquire) &&
+            Renderer::m_ImguiInitialized && g_SwapChain == pSwapChain) {
+            PluginResources::Invalidate();
+            if (Renderer::m_BackBufferRTV) {
+                Renderer::m_BackBufferRTV->Release();
+                Renderer::m_BackBufferRTV = nullptr;
+            }
+            ImGui_ImplDX11_InvalidateDeviceObjects();
+            HRESULT hr = oResize(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
+            ImGui_ImplDX11_CreateDeviceObjects();
+            ID3D11Texture2D* bb = nullptr;
+            if (SUCCEEDED(pSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb))) {
+                Renderer::m_Device->CreateRenderTargetView(bb, nullptr, &Renderer::m_BackBufferRTV);
+                bb->Release();
+                UltralightManager::Get().Resize((int)Width, (int)Height);
+            }
+            return hr;
         }
-        ImGui_ImplDX11_InvalidateDeviceObjects();
-        HRESULT hr = oResize(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
-        ImGui_ImplDX11_CreateDeviceObjects();
-        ID3D11Texture2D* bb = nullptr;
-        if (SUCCEEDED(pSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb))) {
-            Renderer::m_Device->CreateRenderTargetView(bb, nullptr, &Renderer::m_BackBufferRTV);
-            bb->Release();
-            UltralightManager::Get().Resize((int)Width, (int)Height);
-        }
-        LeaveCriticalSection(&Renderer::m_CS);
-        return hr;
     }
     return oResize(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
 }
@@ -647,6 +755,7 @@ bool Renderer::HookPresent() {
 }
 
 bool Renderer::InitImGui(IDXGISwapChain* pSwapChain) {
+    PluginResources::Invalidate();
     DXGI_SWAP_CHAIN_DESC desc;
     if (FAILED(pSwapChain->GetDesc(&desc))) return false;
     m_Window = desc.OutputWindow;
@@ -748,6 +857,7 @@ bool Renderer::InitImGui(IDXGISwapChain* pSwapChain) {
 bool Renderer::InitStandalone(HWND hwnd, ID3D11Device* device, ID3D11DeviceContext* context) {
     if (m_Initialized) return true;
     EnsureSynchronization();
+    PluginResources::Invalidate();
 
     QueryPerformanceFrequency(&g_QPCFreq);
     QueryPerformanceCounter(&g_QPCStart);
@@ -793,6 +903,7 @@ bool Renderer::InitStandalone(HWND hwnd, ID3D11Device* device, ID3D11DeviceConte
 }
 
 void Renderer::ReloadFont() {
+    PluginResources::Invalidate();
     if (m_Shaper) {
         m_Shaper->Shutdown();
         delete m_Shaper;
@@ -822,6 +933,7 @@ void Renderer::ReloadFont() {
 
 void Renderer::ReloadFontPreserveQueue() {
     EnterCriticalSection(&m_CS);
+    PluginResources::Invalidate();
     if (m_Shaper) {
         m_Shaper->Shutdown();
         delete m_Shaper;
@@ -1206,6 +1318,9 @@ void Renderer::Shutdown() {
     if (m_CSInitialized.load(std::memory_order_acquire))
         EnterCriticalSection(&m_CS);
 
+    PluginHost::Shutdown();
+    PluginResources::Invalidate();
+    PluginResources::EndFrame();
     for (auto& e : m_Queue)
         e.ReleaseTexture();
     m_Queue.clear();
@@ -1215,7 +1330,6 @@ void Renderer::Shutdown() {
         delete m_Shaper;
         m_Shaper = nullptr;
     }
-
     if (m_OriginalWndProc && m_Window)
         SetWindowLongPtrW(m_Window, GWLP_WNDPROC, (LONG_PTR)m_OriginalWndProc);
     UltralightManager::Get().Shutdown();
@@ -1233,9 +1347,8 @@ void Renderer::Shutdown() {
 
     if (m_CSInitialized.load(std::memory_order_acquire))
         LeaveCriticalSection(&m_CS);
-    bool wasInitialized = m_CSInitialized.exchange(false, std::memory_order_acq_rel);
-    if (wasInitialized)
-        DeleteCriticalSection(&m_CS);
+    // Keep the lock alive for callbacks that passed their readiness check
+    // before shutdown and are still waiting to enter it.
     m_Initialized = false;
 #ifdef _DEBUG
     std::cout << "[+] Renderer shut down.\n";

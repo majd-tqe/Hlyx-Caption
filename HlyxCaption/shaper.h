@@ -16,6 +16,7 @@ struct GlyphBitmap {
     int advance;
     std::vector<unsigned char> bitmap;
     uint8_t r = 255, g = 255, b = 255, a = 255;
+    uint32_t logicalCluster = 0;
 };
 
 struct ShapedTextResult {
@@ -24,6 +25,11 @@ struct ShapedTextResult {
     int totalHeight = 0;
     std::string fontPath;
     float fontSize = 0;
+    // False when a glyph is missing or FreeType cannot load/render it.
+    bool completeCoverage = true;
+    int advanceWidth = 0;
+    int primaryLineHeight = 0, primaryAscender = 0, primaryDescender = 0;
+    std::string normalizedText;
 };
 
 struct TextRun {
@@ -39,7 +45,8 @@ public:
     bool InitializeFallback(const std::string& fontPath, float fontSize);
     void Shutdown();
     ShapedTextResult Shape(const std::string& utf8Text, float fontSize = 0);
-    ShapedTextResult ShapeLine(const std::vector<TextRun>& runs, float fontSize = 0);
+    ShapedTextResult ShapeLine(const std::vector<TextRun>& runs, float fontSize = 0, bool strictBitmap = false);
+    ShapedTextResult ShapePluginLine(const std::vector<TextRun>& runs, float fontSize, bool presetMetrics = false);
     bool IsInitialized() const { return m_FT != nullptr; }
     bool HasFallback() const { return m_FaceFallback != nullptr; }
 

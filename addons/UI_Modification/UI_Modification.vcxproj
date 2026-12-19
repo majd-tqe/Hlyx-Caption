@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{AC80340E-1458-4FD4-B25A-B8C711A816C3}</ProjectGuid>
+    <RootNamespace>UIModification</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <TargetName>UI_Modification</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <ConformanceMode>true</ConformanceMode>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\..\HlyxCaption;$(ProjectDir)..\..\HlyxCaption\minhook-detours-src;$(ProjectDir)..\..\HlyxCaption\minhook-detours-src\SlimDetours;$(ProjectDir)..\..\HlyxCaption\minhook-detours-src\phnt;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+      <AdditionalDependencies>Psapi.lib;ntdll.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="ui_runtime.cpp" />
+    <ClCompile Include="ui_primitives.cpp" />
+    <ClCompile Include="ui_extra.cpp" />
+    <ClCompile Include="hud_hooks.cpp" />
+    <ClCompile Include="hud_text_fix.cpp" />
+    <ClCompile Include="hud_text_fix_logic.cpp" />
+    <ClCompile Include="tutorial_text_fix.cpp" />
+    <ClCompile Include="weapon_selection_discovery.cpp" />
+    <ClCompile Include="weapon_selection_text_fix.cpp" />
+    <ClCompile Include="weapon_selection_text_logic.cpp" />
+    <ClCompile Include="..\..\HlyxCaption\minhook-detours-src\MinHook.c" />
+    <ClCompile Include="..\..\HlyxCaption\minhook-detours-src\SlimDetours\Transaction.c" />
+    <ClCompile Include="..\..\HlyxCaption\minhook-detours-src\SlimDetours\Trampoline.c" />
+    <ClCompile Include="..\..\HlyxCaption\minhook-detours-src\SlimDetours\Thread.c" />
+    <ClCompile Include="..\..\HlyxCaption\minhook-detours-src\SlimDetours\Memory.c" />
+    <ClCompile Include="..\..\HlyxCaption\minhook-detours-src\SlimDetours\Disassembler.c" />
+    <ClCompile Include="..\..\HlyxCaption\minhook-detours-src\SlimDetours\Instruction.c" />
+    <ClCompile Include="..\..\HlyxCaption\minhook-detours-src\SlimDetours\InlineHook.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="config.h" />
+    <ClInclude Include="renderer.h" />
+    <ClInclude Include="hud_text_fix.h" />
+    <ClInclude Include="hud_text_fix_logic.h" />
+    <ClInclude Include="tutorial_text_fix.h" />
+    <ClInclude Include="ui_primitives.h" />
+    <ClInclude Include="weapon_selection_text_fix.h" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

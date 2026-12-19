@@ -42,6 +42,12 @@
     <ClCompile Include="config_parse.cpp">
       <Filter>Core Mod</Filter>
     </ClCompile>
+    <ClCompile Include="plugin_host.cpp">
+      <Filter>Core Mod</Filter>
+    </ClCompile>
+    <ClCompile Include="plugin_resources.cpp">
+      <Filter>Core Mod</Filter>
+    </ClCompile>
     <ClCompile Include="renderer.cpp">
       <Filter>Rendering</Filter>
     </ClCompile>
@@ -123,6 +129,15 @@
       <Filter>Core Mod</Filter>
     </ClInclude>
     <ClInclude Include="config_parse.h">
+      <Filter>Core Mod</Filter>
+    </ClInclude>
+    <ClInclude Include="plugin_api.h">
+      <Filter>Core Mod</Filter>
+    </ClInclude>
+    <ClInclude Include="plugin_host.h">
+      <Filter>Core Mod</Filter>
+    </ClInclude>
+    <ClInclude Include="plugin_resources.h">
       <Filter>Core Mod</Filter>
     </ClInclude>
     <ClInclude Include="renderer.h">

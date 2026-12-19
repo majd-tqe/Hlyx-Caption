@@ -104,6 +104,8 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: 'Development Workflow', link: '/development' },
+          { text: 'Plugins API', link: '/plugins' },
+          { text: 'UI Modification add-on', link: '/ui-modification' },
           { text: 'Adding Features', link: '/contributing' },
           { text: 'Code Style & PR Checklist', link: '/development#code-style-pr-checklist' },
         ],

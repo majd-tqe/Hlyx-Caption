@@ -11,12 +11,37 @@
 #endif
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#include <utility>
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <harfbuzz/hb.h>
 #include <harfbuzz/hb-ft.h>
 #include FT_SYNTHESIS_H
 #include <fribidi/fribidi.h>
+
+static void AppendMissingGlyph(ShapedTextResult& result, hb_position_t xAdvance,
+                               int baseline, int& cursor, int& minX, int& maxX,
+                               bool& firstInRun) {
+    result.completeCoverage = false;
+    // Match the successful path's integer truncation of HarfBuzz advances.
+    const int advance = static_cast<int>(xAdvance / 64);
+    GlyphBitmap missing{};
+    missing.x = cursor + (std::min)(0, advance);
+    missing.y = baseline;
+    missing.w = std::abs(advance);
+    missing.advance = advance;
+    if (firstInRun) {
+        minX = missing.x;
+        maxX = missing.x + missing.w;
+        firstInRun = false;
+    } else {
+        minX = (std::min)(minX, missing.x);
+        maxX = (std::max)(maxX, missing.x + missing.w);
+    }
+    result.glyphs.push_back(std::move(missing));
+    cursor += advance;
+}
 
 // -------------------------------------------------------------------
 // UTF-8 helpers
@@ -401,7 +426,12 @@ ShapedTextResult TextShaper::Shape(const std::string& utf8Text, float fontSize) 
             bool firstInRun = true;
 
             for (unsigned int gi = 0; gi < glyphCount; gi++) {
-                FT_Load_Glyph(face, glyphInfo[gi].codepoint, FT_LOAD_RENDER | FT_LOAD_TARGET_NORMAL);
+                if (!glyphInfo[gi].codepoint) result.completeCoverage = false;
+                if (FT_Load_Glyph(face, glyphInfo[gi].codepoint, FT_LOAD_RENDER | FT_LOAD_TARGET_NORMAL)) {
+                    AppendMissingGlyph(result, glyphPos[gi].x_advance, baselineRef,
+                                       runCursorX, runMinX, runMaxX, firstInRun);
+                    continue;
+                }
                 FT_Bitmap& bmp = face->glyph->bitmap;
 
                 auto hb_to_px = [](int v) { return (v + (v >= 0 ? 32 : -32)) / 64; };
@@ -477,8 +507,55 @@ ShapedTextResult TextShaper::Shape(const std::string& utf8Text, float fontSize) 
 // -------------------------------------------------------------------
 // Shape a line (multiple TextRuns with color/style)
 // -------------------------------------------------------------------
-ShapedTextResult TextShaper::ShapeLine(const std::vector<TextRun>& runs, float fontSize) {
+ShapedTextResult TextShaper::ShapePluginLine(const std::vector<TextRun>& runs, float fontSize, bool presetMetrics) {
+    struct RestoreFaces {
+        FT_Face faces[2];
+        hb_font_t* fonts[2];
+        FT_UShort x[2]{}, y[2]{};
+        RestoreFaces(FT_Face a, FT_Face b, hb_font_t* ha, hb_font_t* hb)
+            : faces{a, b}, fonts{ha, hb} {
+            for (int i = 0; i < 2; ++i) {
+                if (faces[i] && faces[i]->size) {
+                    x[i] = faces[i]->size->metrics.x_ppem;
+                    y[i] = faces[i]->size->metrics.y_ppem;
+                }
+            }
+        }
+        ~RestoreFaces() {
+            for (int i = 0; i < 2; ++i) {
+                if (faces[i] && fonts[i] && (x[i] || y[i])) {
+                    FT_Set_Pixel_Sizes(faces[i], x[i], y[i]);
+                    hb_ft_font_changed(fonts[i]);
+                }
+            }
+        }
+    } restore((FT_Face)m_Face, (FT_Face)m_FaceFallback,
+              (hb_font_t*)m_HBFont, (hb_font_t*)m_HBFontFallback);
+    if (presetMetrics) {
+        for (int i = 0; i < 2; ++i) {
+            if (restore.faces[i] && restore.fonts[i]) {
+                if (FT_Set_Pixel_Sizes(restore.faces[i], 0, (FT_UInt)fontSize)) {
+                    ShapedTextResult failed;
+                    failed.completeCoverage = false;
+                    return failed;
+                }
+                hb_ft_font_changed(restore.fonts[i]);
+            }
+        }
+    }
+    ShapedTextResult result = ShapeLine(runs, fontSize, presetMetrics);
+    if (presetMetrics && restore.faces[0] && restore.faces[0]->size) {
+        const auto& metrics = restore.faces[0]->size->metrics;
+        result.primaryLineHeight = (int)((metrics.height + 63) / 64);
+        result.primaryAscender = (int)(metrics.ascender / 64);
+        result.primaryDescender = (int)(-metrics.descender / 64);
+    }
+    return result;
+}
+
+ShapedTextResult TextShaper::ShapeLine(const std::vector<TextRun>& runs, float fontSize, bool strictBitmap) {
     ShapedTextResult result;
+    size_t bitmapBytes = 0;
     if (!m_FT || !m_Face || !m_HBFont || runs.empty()) return result;
     if (fontSize <= 0) fontSize = m_FontSize;
 
@@ -499,6 +576,7 @@ ShapedTextResult TextShaper::ShapeLine(const std::vector<TextRun>& runs, float f
         boundaries.push_back({ fullText.size(), run.r, run.g, run.b, run.a, run.bold, run.italic });
     }
     if (fullText.empty()) return result;
+    if (strictBitmap) result.normalizedText = fullText;
 
     // Split by direction
     auto dirRuns = SplitDirectionalRuns(fullText);
@@ -599,10 +677,18 @@ ShapedTextResult TextShaper::ShapeLine(const std::vector<TextRun>& runs, float f
                     }
                 }
 
-                FT_Load_Glyph(face, glyphInfo[gi].codepoint, FT_LOAD_DEFAULT);
-                if (cItalic) FT_GlyphSlot_Oblique(face->glyph);
-                if (cBold) FT_GlyphSlot_Embolden(face->glyph);
-                FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL);
+                if (!glyphInfo[gi].codepoint) result.completeCoverage = false;
+                FT_Error glyphError = FT_Load_Glyph(face, glyphInfo[gi].codepoint, FT_LOAD_DEFAULT);
+                if (!glyphError) {
+                    if (cItalic) FT_GlyphSlot_Oblique(face->glyph);
+                    if (cBold) FT_GlyphSlot_Embolden(face->glyph);
+                    glyphError = FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL);
+                }
+                if (glyphError) {
+                    AppendMissingGlyph(result, glyphPos[gi].x_advance, baselineRef,
+                                       runCursorX, runMinX, runMaxX, firstInRun);
+                    continue;
+                }
                 FT_Bitmap& bmp = face->glyph->bitmap;
 
                 auto hb_to_px = [](int v) { return (v + (v >= 0 ? 32 : -32)) / 64; };
@@ -615,12 +701,31 @@ ShapedTextResult TextShaper::ShapeLine(const std::vector<TextRun>& runs, float f
                 gb.w = bmp.width; gb.h = bmp.rows;
                 gb.bearingX = face->glyph->bitmap_left;
                 gb.bearingY = face->glyph->bitmap_top;
-                gb.advance = (int)(face->glyph->advance.x / 64);
+                gb.advance = (int)(glyphPos[gi].x_advance / 64);
                 gb.r = cr; gb.g = cg; gb.b = cb; gb.a = ca;
+                gb.logicalCluster = cluster;
 
-                if (bmp.width > 0 && bmp.rows > 0 && bmp.buffer) {
-                    gb.bitmap.resize(bmp.width * bmp.rows);
-                    memcpy(gb.bitmap.data(), bmp.buffer, bmp.width * bmp.rows);
+                if (bmp.width > 0 && bmp.rows > 0) {
+                    if (strictBitmap && (bmp.width > 4096 || bmp.rows > 1024 ||
+                                         !bmp.buffer || bmp.pixel_mode != FT_PIXEL_MODE_GRAY ||
+                                         bmp.num_grays != 256 || bmp.pitch < (int)bmp.width)) {
+                        result.completeCoverage = false;
+                    } else if (bmp.buffer) {
+                        const size_t size = size_t(bmp.width) * bmp.rows;
+                        if (strictBitmap && size > 16u * 1024u * 1024u - bitmapBytes) {
+                            result.completeCoverage = false;
+                            return result;
+                        }
+                        if (strictBitmap) bitmapBytes += size;
+                        gb.bitmap.resize(bmp.width * bmp.rows);
+                        if (strictBitmap) {
+                            for (unsigned int row = 0; row < bmp.rows; ++row)
+                                memcpy(gb.bitmap.data() + size_t(row) * bmp.width,
+                                       bmp.buffer + size_t(row) * bmp.pitch, bmp.width);
+                        } else {
+                            memcpy(gb.bitmap.data(), bmp.buffer, bmp.width * bmp.rows);
+                        }
+                    }
                 }
 
                 if (firstInRun) {
@@ -661,6 +766,7 @@ ShapedTextResult TextShaper::ShapeLine(const std::vector<TextRun>& runs, float f
 
     result.totalWidth = maxX - minX;
     result.totalHeight = maxY - minY;
+    result.advanceWidth = cursorX;
 
     if (minX != 0 || minY != 0) {
         for (auto& g : result.glyphs) {
